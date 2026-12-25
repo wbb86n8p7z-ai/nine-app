@@ -20,7 +20,7 @@ function save(patch) {
   });
 }
 let timer;
-function toast(msg, undo) { clearTimeout(timer); $('#toast').innerHTML = `<div>${esc(msg)}${undo ? '<button id="undo">復原</button>' : ''}</div>`; if (undo) $('#undo').onclick = async () => { await undo(); $('#toast').innerHTML = ''; render(); }; timer = setTimeout(() => $('#toast').innerHTML = '', 6000); }
+function toast(msg, undo) { clearTimeout(timer); ($('#dlg').open ? $('#dlg') : document.body).append($('#toast')); $('#toast').innerHTML = `<div>${esc(msg)}${undo ? '<button id="undo">復原</button>' : ''}</div>`; if (undo) $('#undo').onclick = async () => { await undo(); $('#toast').innerHTML = ''; render(); }; timer = setTimeout(() => $('#toast').innerHTML = '', 6000); }
 const put = async (k, item) => { const a = S[k].some(x => x.id === item.id) ? S[k].map(x => x.id === item.id ? item : x) : [...S[k], item]; const ok = await save({ [k]: a }); if (ok) render(); return ok; };
 const del = async (k, id) => { const i = S[k].findIndex(x => x.id === id), old = S[k][i]; if (await save({ [k]: S[k].filter(x => x.id !== id) })) { render(); toast('已刪除', () => { const a = [...S[k]]; a.splice(i, 0, old); return save({ [k]: a }); }); } };
 
@@ -34,7 +34,8 @@ const F = {
   taxi: [['start','開始','datetime-local'],['end','結束','datetime-local'],['trips','趟次','number'],['income','營收','number'],['fuel','油電','number'],['toll','過路費','number']],
   sport: [['title','課表名稱'],['date','日期','date'],['type','類型',['重訓','有氧']],['sets','組數','number'],['reps','次數','number'],['minutes','分鐘','number'],['km','公里','number'],['feel','體感',['輕鬆','適中','吃力']],['done','完成打卡','checkbox']],
   diet: [['title','餐點'],['meal','餐別',['早','午','晚','點心']],['protein','蛋白質（克）','number'],['date','日期','date']],
-  game: [['title','每日必做']]
+  game: [['title','每日必做']],
+  checkin: [['title','App 名稱'],['url','連結（網址或 App 連結）'],['note','備註（點數、到期日）']]
 };
 function form(title, fields, value, onsave) {
   const d = $('#dlg');
@@ -43,19 +44,20 @@ function form(title, fields, value, onsave) {
   d.querySelector('form').onsubmit = async e => { e.preventDefault(); const fd = new FormData(e.target), o = { ...value }; for (const [k, , t] of fields) o[k] = t === 'checkbox' ? fd.has(k) : fd.get(k); if (await onsave(o)) d.close(); };
   d.showModal();
 }
-const edit = (k, item = {}) => form(item.id ? '編輯' : '新增', F[k], item, o => put(k, { ...o, id: o.id || L.uid(), at: Date.now() }));
+const edit = (k, item = {}) => form(item.id ? '編輯' : '新增', F[k], item, o => { if (k === 'checkin') { o.url = L.link(o.url); if (!o.url) return toast('請貼上有效的連結'); } return put(k, { ...o, id: o.id || L.uid(), at: Date.now() }); });
 const defaults = { plan: () => ({ slot: '彈性', date: L.day() }), media: () => ({ stage: '靈感' }), devlog: () => ({ kind: dtab, project: proj, tag: '' }), sport: () => ({ date: L.day(), type: '重訓', sets: 3, feel: '適中' }), diet: () => ({ date: L.day(), meal: '早' }) };
 const add = (k, label = '新增') => `<button class="pri grow" data-a="add" data-k="${k}">${label}</button>`;
-const row = (k, x, main, info = '', extra = '', check) => `<div class="row" data-k="${k}" data-id="${x.id}">${check !== undefined ? `<input type="checkbox" aria-label="完成" data-a="check" ${check ? 'checked' : ''}>` : ''}<div class="t" data-a="edit">${esc(main)}<small>${esc(info)}</small></div>${extra}<button data-a="del" aria-label="刪除">刪</button></div>`;
+const row = (k, x, main, info = '', extra = '', check) => `<div class="row" data-k="${k}" data-id="${x.id}" ${k === 'checkin' && check ? 'data-signed style="background:rgba(46,160,67,.25);border-radius:8px;padding:8px"' : ''}>${check !== undefined ? `<input type="checkbox" aria-label="完成" data-a="check" ${check ? 'checked' : ''}>` : ''}<div class="t" data-a="edit">${esc(main)}<small>${esc(info)}</small></div>${extra}<button data-a="del" aria-label="刪除">刪</button></div>`;
 const seg = (a, cur, list) => `<div class="seg">${list.map(([v, n]) => `<button data-a="${a}" data-v="${v}" class="${v === cur ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const today = () => S.plan.filter(p => p.date === L.day());
 const water = () => S.water[L.day()] || 0;
 const protein = () => S.diet.filter(x => x.date === L.day()).reduce((n, x) => n + (+x.protein || 0), 0);
 const gameDone = x => x.doneDay === L.gameDay(S.gameInfo.reset);
+const signed = x => x.doneDay === L.day();
 const drinks = () => S.prefs.unit === 'L' ? `${water() / 1000} L` : `${water()} ml`;
 const summary = () => {
   const shifts = S.taxi.filter(x => (x.start || '').startsWith(L.day()));
-  return [['media','自媒體',`草稿 ${S.media.filter(x => x.stage === '草稿').length}／共 ${S.media.length}`],['projects','開發工作',`卡關 ${S.devlog.filter(x => x.kind === '卡關紀錄' && !x.done).length}`],['taxi','計程車',`今日淨額 ${shifts.reduce((n, x) => n + L.net(x), 0)}・保養${L.service(S.taxiBase).state}`],['sport','運動',`連續 ${L.streak(S.sport)} 天`],['diet','飲食',`蛋白質 ${protein()}g・水 ${drinks()}`],['game','遊戲',`賽季 ${S.gameInfo.progress}%・每日 ${S.game.filter(gameDone).length}/${S.game.length}`]];
+  return [['checkin','每日簽到',`已簽 ${S.checkin.filter(signed).length}/${S.checkin.length}`],['media','自媒體',`草稿 ${S.media.filter(x => x.stage === '草稿').length}／共 ${S.media.length}`],['projects','開發工作',`卡關 ${S.devlog.filter(x => x.kind === '卡關紀錄' && !x.done).length}`],['taxi','計程車',`今日淨額 ${shifts.reduce((n, x) => n + L.net(x), 0)}・保養${L.service(S.taxiBase).state}`],['sport','運動',`連續 ${L.streak(S.sport)} 天`],['diet','飲食',`蛋白質 ${protein()}g・水 ${drinks()}`],['game','遊戲',`賽季 ${S.gameInfo.progress}%・每日 ${S.game.filter(gameDone).length}/${S.game.length}`]];
 };
 const V = {
   home() {
@@ -77,15 +79,16 @@ const V = {
   sport() { const from = L.addDays(L.day(), -6), week = new Set(S.sport.filter(x => x.done && x.date >= from).map(x => x.date)).size; return `<p>連續 ${L.streak(S.sport)} 天・近 7 天 ${week} 天</p>${add('sport')}<button data-a="again">套用上次</button> <button data-a="rest">休息 90 秒</button> <span id="rest"></span>` + [...S.sport].reverse().map(x => row('sport', x, x.title, `${x.date}・${x.type}・${x.type === '重訓' ? `${x.sets || 0}組×${x.reps || 0}` : `${x.minutes || 0}分 ${x.km || 0}km`}・${x.feel}`, '', x.done) + (x.type === '重訓' ? `<div class="seg">${Array.from({ length: Math.min(+x.sets || 0, 20) }, (_, i) => `<button data-a="set" data-v="${i}" data-id="${x.id}" class="${x.checked?.includes(i) ? 'on' : ''}">第${i + 1}組</button>`).join('')}</div>` : '')).join(''); },
   diet() { return `<p>蛋白質 ${protein()}／${S.prefs.proteinGoal}g<progress max="${S.prefs.proteinGoal}" value="${protein()}"></progress>飲水 ${drinks()}（目標 ${S.prefs.waterGoal} ml）<progress max="${S.prefs.waterGoal}" value="${water()}"></progress></p><div class="seg"><button data-a="water" data-v="-250">−250 ml</button><button data-a="water" data-v="250">＋250 ml</button></div>${add('diet','記錄餐點')}<h2>常用組合</h2><div class="seg">${S.templates.map((t, i) => `<button data-a="use" data-v="${i}">${esc(t.title)}</button>`).join('') || '<small>在餐點按「存組合」建立</small>'}</div>` + ['早','午','晚','點心'].map(m => `<h2>${m}</h2>` + S.diet.filter(x => x.date === L.day() && x.meal === m).map(x => row('diet', x, x.title, `${x.protein || 0}g`, '<button data-a="tpl">存組合</button>')).join('')).join(''); },
   game() { const g = S.gameInfo; return `<h2>${esc(g.season || '尚未設定賽季')}</h2><progress max="100" value="${g.progress}"></progress><p style="white-space:pre-wrap">${esc(g.notes)}</p><button data-a="gameInfo">賽季、陣容與資源</button><h2>每日必做（${g.reset}:00 重置）</h2>${add('game')}` + S.game.map(x => row('game', x, x.title, '', '', gameDone(x))).join(''); },
+  checkin() { return `<p>已簽 ${S.checkin.filter(signed).length}/${S.checkin.length}</p>${add('checkin','新增 App')}` + [...S.checkin].sort((a, b) => signed(a) - signed(b)).map(x => row('checkin', x, (signed(x) ? '✓ 已簽・' : '') + x.title, x.note, `<a href="${esc(L.link(x.url))}" target="_blank" rel="noopener" style="color:var(--acc);padding:10px">開啟</a>`, signed(x))).join(''); },
   data() { return `<p>最後寫入：${new Date(S.savedAt).toLocaleString('zh-TW')}<br>資料大小：約 ${(new Blob([L.backup(S)]).size / 1024).toFixed(1)} KB</p><button data-a="export" class="pri">匯出備份檔</button> <label>匯入備份檔 <input type="file" id="file" accept=".json,application/json"></label><p><button data-a="health">健康檢查</button> <button data-a="prefs">偏好設定</button> <button data-a="reset">重置全部資料</button></p><small>${Object.entries(L.counts(S)).map(([k, n]) => `${k} ${n}`).join('、')}</small>`; }
 };
 const NAV = [['home','首頁'],['plan','今日'],['work','工作台'],['life','生活'],['more','更多']];
-const MORE = [['home','1 首頁'],['plan','2 今日計畫'],['media','3 自媒體'],['projects','4 開發'],['taxi','5 計程車'],['sport','6 運動'],['diet','7 飲食'],['game','8 遊戲']];
+const MORE = [['home','1 首頁'],['plan','2 今日計畫'],['media','3 自媒體'],['projects','4 開發'],['taxi','5 計程車'],['sport','6 運動'],['diet','7 飲食'],['game','8 遊戲'],['checkin','每日簽到']];
 function render() {
   $('#nav').innerHTML = NAV.map(([v, n]) => `<button data-a="tab" data-v="${v}" class="${v === tab ? 'on' : ''}">${n}</button>`).join('');
   let h;
   if (tab === 'work') h = seg('sub', sub.work, [['projects','開發工作'],['taxi','計程車']]) + V[sub.work]();
-  else if (tab === 'life') { const s = Object.fromEntries(summary().map(x => [x[0], x[2]])); h = seg('sub', sub.life, [['media','自媒體'],['sport','運動'],['diet','飲食'],['game','遊戲']]) + `<small>${s[sub.life]}</small>` + V[sub.life](); }
+  else if (tab === 'life') { const s = Object.fromEntries(summary().map(x => [x[0], x[2]])); h = seg('sub', sub.life, [['checkin','簽到'],['media','自媒體'],['sport','運動'],['diet','飲食'],['game','遊戲']]) + `<small>${s[sub.life]}</small>` + V[sub.life](); }
   else if (tab === 'more') h = `<h1>更多</h1><div class="grid">${MORE.map(([v, n]) => `<button data-a="go" data-v="${v}">${n}</button>`).join('')}</div><h2>9 數據與設置</h2>` + V.data();
   else h = V[tab]();
   $('#app').innerHTML = h;
@@ -101,7 +104,7 @@ async function exportFile() {
 const A = {
   tab: v => { tab = v; render(); }, go, sub: v => { sub[tab] = v; render(); }, proj: v => { proj = v; render(); }, dtab: v => { dtab = v; render(); },
   add: (v, x, k) => edit(k, defaults[k]?.() || {}), edit: (v, x, k) => edit(k, x), del: (v, x, k) => del(k, x.id), menu: (v, x) => memoMenu(x),
-  check: (v, x, k) => put(k, k === 'game' ? { ...x, doneDay: gameDone(x) ? '' : L.gameDay(S.gameInfo.reset) } : { ...x, done: !x.done }),
+  check: (v, x, k) => put(k, k === 'checkin' ? { ...x, doneDay: signed(x) ? '' : L.day() } : k === 'game' ? { ...x, doneDay: gameDone(x) ? '' : L.gameDay(S.gameInfo.reset) } : { ...x, done: !x.done }),
   stage: (v, x) => put('media', { ...x, stage: L.shift(x.stage, +v) }),
   postpone: async () => { if (await save({ plan: L.postpone(S.plan) })) render(); },
   pick: () => form('加入今日', [['id','備忘錄', S.memo.map(m => m.text.replaceAll('"', '”'))]], {}, o => { const m = S.memo.find(x => x.text.replaceAll('"', '”') === o.id); return m ? toPlan(m) : true; }),
@@ -142,5 +145,6 @@ document.addEventListener('change', async e => {
   } catch (err) { toast(err.message); }
 });
 await load(); render();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js');
